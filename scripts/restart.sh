@@ -43,6 +43,9 @@ fi
 # neither 03_generate_secrets.sh nor prepare_supabase_env(), so the documented
 # 'git pull' + 'make restart' path needs this explicitly.
 harden_supabase_gateway_bind
+if is_profile_active "supabase"; then
+    python3 "$PROJECT_ROOT/start_services.py" --check-supabase-compose
+fi
 cleanup_legacy_supabase_kong
 
 PROJECT_NAME="localai"
@@ -100,13 +103,9 @@ docker compose -p "$PROJECT_NAME" "${COMPOSE_FILES[@]}" down
 # Solution: Start external stacks first from their own directories, then start main stack.
 
 if is_profile_active "supabase"; then
-    SUPABASE_COMPOSE="$PROJECT_ROOT/supabase/docker/docker-compose.yml"
-    if [ -f "$SUPABASE_COMPOSE" ]; then
-        log_info "Starting Supabase services..."
-        docker compose -p "$PROJECT_NAME" -f "$SUPABASE_COMPOSE" up -d
-        log_info "Waiting for Supabase to initialize..."
-        sleep "$EXTERNAL_SERVICE_INIT_DELAY"
-    fi
+    python3 "$PROJECT_ROOT/start_services.py" --start-supabase
+    log_info "Waiting for Supabase to initialize..."
+    sleep "$EXTERNAL_SERVICE_INIT_DELAY"
 fi
 
 if is_profile_active "dify"; then

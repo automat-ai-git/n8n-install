@@ -1,0 +1,11 @@
+services:
+  supavisor:
+    ports: !override
+      - target: 5432
+        published: "${SUPABASE_POOLER_SESSION_HOST_PORT:-5432}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+      - target: 6543
+        published: "${SUPABASE_POOLER_TRANSACTION_HOST_PORT:-6543}"
+        host_ip: 127.0.0.1
+        protocol: tcp

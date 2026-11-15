@@ -7,11 +7,13 @@ the local AI stack. Both stacks use the same Docker Compose project name ("local
 so they appear together in Docker Desktop.
 """
 
+import json
 import os
 import re
 import subprocess
 import shutil
 import time
+import sys
 import platform
 import yaml
 from dotenv import dotenv_values
@@ -481,15 +483,69 @@ def stop_existing_containers():
     cmd.extend(["down"])
     run_command(cmd)
 
-def start_supabase():
-    """Start the Supabase services (using its compose file)."""
-    if not is_supabase_enabled():
-        print("Supabase is not enabled, skipping start.")
-        return
-    print("Starting Supabase services...")
-    run_command([
-        "docker", "compose", "-p", "localai", "-f", "supabase/docker/docker-compose.yml", "up", "-d"
-    ])
+def supavisor_ports(command, environment=None):
+    """Read the effective host bindings without printing Compose secrets."""
+    result = subprocess.run(
+        [*command, "config", "--format", "json", "supavisor"],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        raise SystemExit(
+            "Cannot validate Supabase Compose configuration for Supavisor. "
+            "Check the Supabase files and Docker Compose support for !override."
+        )
+    try:
+        return json.loads(result.stdout)["services"]["supavisor"].get("ports", [])
+    except (ValueError, KeyError, TypeError):
+        raise SystemExit("Supabase Compose did not return a valid Supavisor configuration.") from None
+
+
+def prepare_supabase_start():
+    """Keep both published Supavisor ports on loopback before replacing containers."""
+    base = "supabase/docker/docker-compose.yml"
+    overlay = "docker-compose.supabase-pooler-hardening.yml"
+    for compose_file in (base, overlay):
+        if not os.path.isfile(compose_file):
+            raise SystemExit(f"Required Supabase Compose file is missing: {compose_file}")
+
+    command = ["docker", "compose", "-p", "localai", "-f", base]
+    ports = supavisor_ports(command)
+    published = {
+        port.get("target"): str(port.get("published", ""))
+        for port in ports
+        if port.get("protocol", "tcp") == "tcp"
+    }
+    if len(ports) != 2 or set(published) != {5432, 6543} or not all(
+        port.isascii() and port.isdecimal() and 1 <= int(port) <= 65535
+        for port in published.values()
+    ):
+        raise SystemExit("Expected exactly two valid TCP publications for Supavisor targets 5432 and 6543.")
+
+    # The base model resolves custom numbers and the existing host:port syntax
+    # for POOLER_PROXY_PORT_TRANSACTION. Keep those numbers in the override.
+    environment = dict(
+        os.environ,
+        SUPABASE_POOLER_SESSION_HOST_PORT=published[5432],
+        SUPABASE_POOLER_TRANSACTION_HOST_PORT=published[6543],
+    )
+    command.extend(["-f", overlay])
+    bindings = supavisor_ports(command, environment)
+    if len(bindings) != 2 or {
+        (port.get("target"), str(port.get("published")), port.get("host_ip"), port.get("protocol", "tcp"))
+        for port in bindings
+    } != {(target, port, "127.0.0.1", "tcp") for target, port in published.items()}:
+        raise SystemExit("Supabase override must bind both Supavisor ports to 127.0.0.1.")
+
+    return command, environment
+
+
+def start_supabase(command, environment):
+    """Start Supabase using the configuration checked before shutdown."""
+    print("Starting Supabase services with the Supavisor loopback override...")
+    subprocess.run([*command, "up", "-d"], env=environment, check=True)
 
 def start_dify():
     """Start the Dify services (using its compose file)."""
@@ -709,9 +765,11 @@ def check_and_fix_docker_compose_for_searxng():
 
 def main():
     # Clone and prepare repositories
+    supabase_start = None
     if is_supabase_enabled():
         clone_supabase_repo()
         prepare_supabase_env()
+        supabase_start = prepare_supabase_start()
     
     if is_dify_enabled():
         clone_dify_repo()
@@ -728,8 +786,8 @@ def main():
     stop_existing_containers()
     
     # Start Supabase first
-    if is_supabase_enabled():
-        start_supabase()
+    if supabase_start:
+        start_supabase(*supabase_start)
         # Give Supabase some time to initialize
         print("Waiting for Supabase to initialize...")
         time.sleep(10)
@@ -745,4 +803,9 @@ def main():
     start_local_ai()
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--check-supabase-compose"]:
+        prepare_supabase_start()
+    elif sys.argv[1:] == ["--start-supabase"]:
+        start_supabase(*prepare_supabase_start())
+    else:
+        main()
