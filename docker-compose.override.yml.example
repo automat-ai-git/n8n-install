@@ -110,6 +110,12 @@ services:
      volumes:
        - ./storage:/root
        - ./storage-models/comfyui:/root/ComfyUI/models
+       - type: bind
+         source: ./extra_model_paths.yaml
+         target: /root/ComfyUI/extra_model_paths.yaml
+         read_only: true
+         bind:
+           create_host_path: false
        - ./storage-models/huggingface:/root/.cache/huggingface
        - ./storage-models/torch-hub:/root/.cache/torch/hub
        - ./storage-user/input:/root/ComfyUI/input

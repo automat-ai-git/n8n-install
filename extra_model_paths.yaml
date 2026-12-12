@@ -1,0 +1,5 @@
+# AI-BOSS / VC-6. Paths inside ComfyUI. Mount this file read-only.
+ai_boss:
+  base_path: /root/ComfyUI/models/
+  audio_encoders: wav2vec2/
+  model_patches: diffusion_models/
